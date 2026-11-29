@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0f14" />
+    <title>DBCard.page — Digital Business Cards</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <button class="restore-bar-btn" id="restoreBarBtn" type="button">Show Themes</button>
+
+    <!-- Studio Bar (visible only on / and /demo) -->
+    <header class="studio-bar" aria-label="Template Showcase Controls">
+      <div class="studio-title">
+        <span class="studio-badge">DBCard.page</span>
+        <div class="industry-switch" role="group" aria-label="Select industry">
+          <button class="industry-btn" type="button" data-industry="realtors" aria-pressed="true">Realtors</button>
+          <button class="industry-btn" type="button" data-industry="auto" aria-pressed="false">Auto / Motor Mile</button>
+          <button class="industry-btn" type="button" data-industry="builders" aria-pressed="false">Builders &amp; Trades</button>
+        </div>
+      </div>
+
+      <nav class="theme-pills" id="themePills" aria-label="Select template style"></nav>
+
+      <div class="studio-actions">
+        <div class="industry-switch" role="group" aria-label="Select card layout">
+          <button class="industry-btn" type="button" data-layout-btn="hero" aria-pressed="true">Portrait</button>
+          <button class="industry-btn" type="button" data-layout-btn="corner" aria-pressed="false">Corner</button>
+          <button class="industry-btn" type="button" data-layout-btn="type" aria-pressed="false">Pure Type</button>
+        </div>
+        <button class="action-chip action-chip--primary" id="openCustomizeBtn" type="button">Customize Live</button>
+        <button class="action-chip" id="hideBarBtn" type="button">Clean Phone View</button>
+        <a class="action-chip" href="/admin">Admin</a>
+      </div>
+    </header>
+
+    <!-- Card Stage (Demo + Live Client Card View) -->
+    <main class="stage-wrap" id="cardStageWrap">
+      <section class="dbc-viewport" id="dbcViewport" data-theme="minimalist" data-scheme="light" data-layout="hero" aria-label="Digital Business Card">
+        <div class="dbc-topbar">
+          <span class="dbc-brokerage-pill" id="topBrokerage">AUSTIN MODERN REALTY</span>
+          <span class="dbc-flip-hint">Tap card to flip</span>
+        </div>
+
+        <div class="card-scene" id="cardScene" role="button" tabindex="0" aria-label="Flip business card">
+          <div class="card-3d" id="card3d">
+            <div class="card-face card-face--front">
+              <div class="card-accent-bar"></div>
+              <div class="card-hero-band" id="cardHeroBand">
+                <div class="card-hero-placeholder" id="cardHeroContent">
+                  <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <circle cx="32" cy="24" r="11" />
+                    <path d="M13 54c3-11 11-16 19-16s16 5 19 16" />
+                  </svg>
+                  <span>Agent Portrait</span>
+                </div>
+                <div class="card-hero-badge" id="cardHeroBrokerage">AUSTIN MODERN REALTY</div>
+              </div>
+              <div class="card-top-row">
+                <div class="card-brokerage-mark" id="cardBrokerage">AUSTIN MODERN REALTY</div>
+                <div class="card-avatar" id="cardAvatar">EC</div>
+              </div>
+
+              <div class="card-mid">
+                <h2 class="card-name" id="cardName">Elena Carter</h2>
+                <p class="card-role" id="cardRole">Luxury Real Estate Advisor</p>
+                <div class="card-divider"></div>
+                <div class="card-contact-lines">
+                  <div><strong id="cardPhone">(512) 555-0194</strong></div>
+                  <div id="cardLocation">Westlake • Austin, TX</div>
+                </div>
+                <div class="card-legal" id="cardLegal">TREC Licensed Brokerage • Equal Housing Opportunity</div>
+              </div>
+            </div>
+
+            <div class="card-face card-face--back">
+              <div class="card-back-tap">
+                <div class="nfc-zone-ring" aria-hidden="true">
+                  <svg viewBox="0 0 100 100" fill="#111111" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M6 6h28v28H6zm6 6v16h16V12zm4 4h8v8h-8zM66 6h28v28H66zm6 6v16h16V12zm4 4h8v8h-8zM6 66h28v28H6zm6 6v16h16V72zm4 4h8v8h-8zM42 6h6v6h-6zm12 0h6v12h-6zm-6 12h6v6h-6zm-6 12h12v6H42zm18-6h6v12h-6zM6 42h12v6H6zm18 0h12v6H24zm18 0h6v12h-6zm12 6h12v6H54zm18-6h12v6H72zm18 0h4v12h-4zM6 54h6v6H6zm12 0h12v6H18zm18 0h6v6h-6zm24 6h6v12h-6zm12-6h12v6H72zm-30 12h12v6H42zm18 12h6v6h-6zm12-12h6v18h-6zm12 0h10v6H84zm-42 12h6v16h-6zm12 6h12v10H54zm18 4h6v6h-6zm12-10h10v16H84z"/>
+                  </svg>
+                </div>
+                <span class="tap-badge">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+                    <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+                    <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+                    <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+                    <rect x="7" y="7" width="10" height="10" rx="1" />
+                  </svg>
+                  Scan to Connect
+                </span>
+              </div>
+              <div>
+                <div class="card-back-brand" id="cardBackBrand">AUSTIN MODERN REALTY</div>
+                <div class="card-back-sub" id="cardBackSlug">dbcard.page</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="action-stack">
+          <button class="dbc-btn dbc-btn--primary" id="saveVcfBtn" type="button">
+            <span class="dbc-btn-left">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <line x1="19" y1="8" x2="19" y2="14" />
+                <line x1="22" y1="11" x2="16" y2="11" />
+              </svg>
+              Save Contact
+            </span>
+            <span class="dbc-btn-meta">vCard</span>
+          </button>
+
+          <div class="split-row">
+            <a class="dbc-btn" id="callBtn" href="tel:5125550194">Call</a>
+            <a class="dbc-btn" id="textBtn" href="sms:5125550194">Text</a>
+          </div>
+
+          <a class="dbc-btn" id="emailBtn" href="mailto:elena@austinmodern.example">
+            <span class="dbc-btn-left">Email</span>
+            <span class="dbc-btn-meta" id="emailMeta">elena@austinmodern.example</span>
+          </a>
+
+          <a class="dbc-btn" id="ctaBtn" href="https://example.com" target="_blank" rel="noopener">
+            <span class="dbc-btn-left"><span id="ctaLabel">Featured Austin Listings</span></span>
+            <span class="dbc-btn-meta">↗</span>
+          </a>
+
+          <button class="dbc-btn" id="openQrBtn" type="button">
+            <span class="dbc-btn-left">Share Card / QR Code</span>
+            <span class="dbc-btn-meta">Share</span>
+          </button>
+        </div>
+
+        <!-- Clean public footer: NO visible edit button!
+             Secret Owner Gesture: 2-second long-press or triple-tap on footer opens Magic-Link Login -->
+        <footer class="dbc-footer" id="cardFooter">
+          <span id="footerLicense">Austin, TX • TREC Compliant</span>
+          <a href="https://multijack.tech/card" target="_blank" rel="noopener">Crafted by Multi-Jack</a>
+        </footer>
+
+        <div class="trec-bar" id="trecBar" aria-label="Texas Real Estate Commission Disclosures">
+          <a href="https://www.trec.texas.gov/sites/default/files/pdf-forms/CN%201-5_0.pdf" target="_blank" rel="noopener">TREC Consumer Protection Notice</a>
+          <a href="https://www.trec.texas.gov/forms/information-about-brokerage-services" target="_blank" rel="noopener">Information About Brokerage Services (IABS)</a>
+        </div>
+      </section>
+
+      <aside class="spec-panel" aria-label="Template Notes and Pricing Summary">
+        <div>
+          <h2 id="specTitle">Architectural Minimalist (Compass-Inspired)</h2>
+          <p id="specDesc"></p>
+        </div>
+        <div class="spec-grid">
+          <div class="spec-card">
+            <div class="spec-label">Best Fit</div>
+            <div class="spec-value" id="specFit">Compass &amp; Modern Luxury</div>
+          </div>
+          <div class="spec-card">
+            <div class="spec-label">Physical Stock</div>
+            <div class="spec-value" id="specStock">18pt Matte Silk White CR80</div>
+          </div>
+          <div class="spec-card">
+            <div class="spec-label">Owner Edit Access</div>
+            <div class="spec-value"><code>/&lt;slug&gt;/edit</code> or 2s Footer Press</div>
+          </div>
+          <div class="spec-card">
+            <div class="spec-label">Starter Offer</div>
+            <div class="spec-value">$149 (9 NFC Cards + Free DBC)</div>
+          </div>
+        </div>
+        <div class="pitch-box">
+          <h3 id="pitchHeading">Open-House Hand-Off Tip</h3>
+          <p id="pitchBody"></p>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Private Admin View (/admin) -->
+    <section class="admin-shell" id="adminShell" hidden>
+      <div class="admin-header">
+        <div>
+          <span class="studio-badge">DBCard.page Admin</span>
+          <h1 style="margin-top: 6px">Client Card Manager</h1>
+        </div>
+        <div class="studio-actions">
+          <a class="action-chip" href="/">← Template Demo</a>
+          <button class="action-chip" id="adminSignOutBtn" type="button" hidden>Sign Out</button>
+        </div>
+      </div>
+
+      <div class="admin-card" id="adminGate">
+        <h2 style="margin: 0 0 8px; font-size: 16px">Admin Magic-Link Sign In</h2>
+        <p style="margin: 0 0 14px; font-size: 13.5px; color: #9ca3af">
+          Enter your admin email to unlock creating and managing live <code>dbcard.page/&lt;slug&gt;</code> client cards.
+        </p>
+        <div class="form-grid" style="max-width: 420px">
+          <div class="field">
+            <label for="adminEmailInput">Admin Email</label>
+            <input id="adminEmailInput" type="email" placeholder="jackson@multi-jack.tech" />
+          </div>
+          <div>
+            <button class="action-chip action-chip--primary" id="adminSendLinkBtn" type="button">Send Admin Magic Link</button>
+          </div>
+          <div class="status-banner" id="adminStatusBanner" hidden></div>
+        </div>
+      </div>
+
+      <div id="adminWorkspace" hidden>
+        <div class="admin-card">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 10px; flex-wrap: wrap">
+            <h2 style="margin: 0; font-size: 16px" id="adminFormTitle">Create New Client Card</h2>
+            <button class="action-chip" id="adminNewResetBtn" type="button">Clear Form</button>
+          </div>
+          <form id="adminCardForm" class="form-grid">
+            <div class="form-row-2">
+              <div class="field">
+                <label for="admSlug">URL Slug (e.g. jackson-holloway)</label>
+                <input id="admSlug" type="text" placeholder="elena-carter" required />
+              </div>
+              <div class="field">
+                <label for="admOwnerEmail">Owner Magic-Link Email</label>
+                <input id="admOwnerEmail" type="email" placeholder="elena@brokerage.com" required />
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="admIndustry">Sector</label>
+                <select id="admIndustry">
+                  <option value="realtors">Realtors (TREC Footer)</option>
+                  <option value="auto">Auto / Motor Mile</option>
+                  <option value="builders">Builders &amp; Trades</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="admTheme">Theme</label>
+                <select id="admTheme"></select>
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="admLayout">Card Layout</label>
+                <select id="admLayout">
+                  <option value="hero">Portrait Hero</option>
+                  <option value="corner">Corner Badge</option>
+                  <option value="type">Pure Type</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="admName">Full Name</label>
+                <input id="admName" type="text" required />
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="admRole">Title / Role</label>
+                <input id="admRole" type="text" />
+              </div>
+              <div class="field">
+                <label for="admBrokerage">Brokerage / Company</label>
+                <input id="admBrokerage" type="text" />
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="admPhone">Phone</label>
+                <input id="admPhone" type="tel" />
+              </div>
+              <div class="field">
+                <label for="admEmail">Public Contact Email</label>
+                <input id="admEmail" type="email" />
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="admLocation">City / Area</label>
+                <input id="admLocation" type="text" placeholder="Austin, TX" />
+              </div>
+              <div class="field">
+                <label for="admLegal">Optional License / Legal Line</label>
+                <input id="admLegal" type="text" placeholder="Optional" />
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="admCtaLabel">Primary Button Label</label>
+                <input id="admCtaLabel" type="text" placeholder="Featured Listings" />
+              </div>
+              <div class="field">
+                <label for="admWebsite">Website URL</label>
+                <input id="admWebsite" type="text" placeholder="https://..." />
+              </div>
+            </div>
+            <div class="field">
+              <label for="admPhoto">Headshot / Logo (Auto-Compressed for Retina Mobile)</label>
+              <input id="admPhoto" type="file" accept="image/*" />
+            </div>
+            <div class="dialog-footer">
+              <button class="action-chip action-chip--primary" type="submit">Save &amp; Publish Card</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="admin-card">
+          <h2 style="margin: 0 0 12px; font-size: 16px">Published Client Cards</h2>
+          <div class="admin-list" id="adminCardList"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Owner / Demo Editor Dialog -->
+    <dialog id="customizeDialog" closedby="any" aria-labelledby="customizeTitle">
+      <div class="dialog-inner">
+        <div class="dialog-header">
+          <h2 id="customizeTitle">Edit Card</h2>
+          <button class="icon-close" type="button" data-close-dialog="customizeDialog" aria-label="Close editor">✕</button>
+        </div>
+        <form id="customizeForm" class="form-grid">
+          <div class="form-row-2">
+            <div class="field">
+              <label for="inName">Full Name</label>
+              <input id="inName" type="text" required />
+            </div>
+            <div class="field">
+              <label for="inRole">Title / Role</label>
+              <input id="inRole" type="text" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="inBrokerage">Brokerage / Company Name</label>
+            <input id="inBrokerage" type="text" />
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="inPhone">Phone</label>
+              <input id="inPhone" type="tel" />
+            </div>
+            <div class="field">
+              <label for="inEmail">Public Email</label>
+              <input id="inEmail" type="email" />
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="inLocation">City / Area</label>
+              <input id="inLocation" type="text" />
+            </div>
+            <div class="field">
+              <label for="inLegal">License / Legal Line (Optional)</label>
+              <input id="inLegal" type="text" />
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="inCtaLabel">Primary Button Label</label>
+              <input id="inCtaLabel" type="text" />
+            </div>
+            <div class="field">
+              <label for="inWebsite">Website URL</label>
+              <input id="inWebsite" type="text" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="inPhoto">Headshot / Logo Upload (Auto-Compressed)</label>
+            <input id="inPhoto" type="file" accept="image/*" />
+          </div>
+          <div class="dialog-footer">
+            <button class="action-chip" id="resetDemoBtn" type="button">Reset Default</button>
+            <button class="action-chip action-chip--primary" id="saveEditBtn" type="submit">Save Changes</button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+
+    <!-- Magic-Link Owner Login Dialog (Triggered via /<slug>/edit or 2s Footer Long-Press / Triple-Tap) -->
+    <dialog id="ownerLoginDialog" closedby="any" aria-labelledby="ownerLoginTitle">
+      <div class="dialog-inner">
+        <div class="dialog-header">
+          <h2 id="ownerLoginTitle">Owner Edit — Magic-Link Login</h2>
+          <button class="icon-close" type="button" data-close-dialog="ownerLoginDialog" aria-label="Close login">✕</button>
+        </div>
+        <div id="magicStepEmail" class="form-grid">
+          <p style="margin: 0; font-size: 13px; line-height: 1.5; color: #9ca3af">
+            No username or password required. Enter the email registered to this card and we'll send a 1-tap login link.
+          </p>
+          <div class="field">
+            <label for="ownerEmailInput">Registered Owner Email</label>
+            <input id="ownerEmailInput" type="email" placeholder="you@company.com" />
+          </div>
+          <div class="dialog-footer">
+            <button class="action-chip" type="button" data-close-dialog="ownerLoginDialog">Cancel</button>
+            <button class="action-chip action-chip--primary" id="sendMagicLinkBtn" type="button">Send 1-Tap Login Link</button>
+          </div>
+        </div>
+        <div id="magicStepSent" class="form-grid" hidden>
+          <div class="status-banner" id="magicSentBanner"></div>
+          <div class="dialog-footer">
+            <button class="action-chip" id="magicBackBtn" type="button">Back</button>
+            <button class="action-chip action-chip--primary" id="simulateMagicVerifyBtn" type="button" hidden>Simulate Link (Demo Mode) →</button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Share / QR Dialog -->
+    <dialog id="qrDialog" closedby="any" aria-labelledby="qrDialogTitle">
+      <div class="dialog-inner">
+        <div class="dialog-header">
+          <h2 id="qrDialogTitle">Share Digital Card</h2>
+          <button class="icon-close" type="button" data-close-dialog="qrDialog" aria-label="Close QR">✕</button>
+        </div>
+        <div class="qr-modal-body">
+          <div class="qr-modal-box">
+            <svg viewBox="0 0 100 100" fill="#111111" xmlns="http://www.w3.org/2000/svg">
+              <path d="M6 6h28v28H6zm6 6v16h16V12zm4 4h8v8h-8zM66 6h28v28H66zm6 6v16h16V12zm4 4h8v8h-8zM6 66h28v28H6zm6 6v16h16V72zm4 4h8v8h-8zM42 6h6v6h-6zm12 0h6v12h-6zm-6 12h6v6h-6zm-6 12h12v6H42zm18-6h6v12h-6zM6 42h12v6H6zm18 0h12v6H24zm18 0h6v12h-6zm12 6h12v6H54zm18-6h12v6H72zm18 0h4v12h-4zM6 54h6v6H6zm12 0h12v6H18zm18 0h6v6h-6zm24 6h6v12h-6zm12-6h12v6H72zm-30 12h12v6H42zm18 12h6v6h-6zm12-12h6v18h-6zm12 0h10v6H84zm-42 12h6v16h-6zm12 6h12v10H54zm18 4h6v6h-6zm12-10h10v16H84z"/>
+            </svg>
+          </div>
+          <p style="margin: 0; font-size: 13px; color: #9ca3af" id="qrUrlPreview">https://dbcard.page</p>
+          <button class="action-chip action-chip--primary" id="copySlugBtn" type="button">Copy Card Link</button>
+        </div>
+      </div>
+    </dialog>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

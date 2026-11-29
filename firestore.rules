@@ -1,0 +1,215 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // This security rules file assumes the following data structure:
+    //
+    // Collection: cards
+    // Document ID: {slug} (lowercase URL slug matching ^[a-z0-9][a-z0-9_-]{1,62}[a-z0-9]$)
+    // Fields:
+    //   - slug: string (required, immutable, must equal document ID {slug})
+    //   - ownerEmail: string (required, lowercase email <= 254 chars, immutable for owners)
+    //   - industry: string (required, enum: 'realtors' | 'auto' | 'builders', immutable for owners)
+    //   - theme: string (required, 1-40 chars)
+    //   - layout: string (required, enum: 'hero' | 'corner' | 'type')
+    //   - name: string (required, 1-100 chars)
+    //   - role: string (optional, 0-120 chars)
+    //   - brokerage: string (optional, 0-120 chars)
+    //   - phone: string (optional, 0-40 chars)
+    //   - email: string (optional, 0-120 chars)
+    //   - location: string (optional, 0-120 chars)
+    //   - ctaLabel: string (optional, 0-80 chars)
+    //   - website: string (optional, 0-300 chars, blocks javascript:/data:/vbscript: schemes)
+    //   - legal: string (optional, 0-200 chars)
+    //   - photoDataUrl: string (optional, 0-350000 chars, empty or base64 webp/jpeg/jpg/png data URL)
+    //   - updatedAt: timestamp | string (optional, string <= 64 chars)
+    //   - createdAt: timestamp | string (optional, string <= 64 chars, immutable for owners)
+    //
+    // Access Model:
+    //   - Public `get` on cards/{slug} is intentionally enabled for NFC card viewing at dbcard.page/<slug>.
+    //   - Collection `list` is restricted strictly to the verified Admin to prevent scraping.
+    //   - `create` and `delete` are restricted strictly to the verified Admin.
+    //   - `update` is allowed for the verified Admin (all allowed fields except immutable `slug`)
+    //     or the verified Card Owner (editable profile fields only; cannot alter `slug`,
+    //     `ownerEmail`, `industry`, or `createdAt`).
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the user is authenticated with a verified email address
+    function hasVerifiedEmail() {
+      return isAuthenticated() &&
+             request.auth.token.email is string &&
+             request.auth.token.email_verified == true;
+    }
+
+    // Check if the caller is the verified platform Admin
+    function isAdmin() {
+      return hasVerifiedEmail() &&
+             request.auth.token.email.lower() == 'jackson@multi-jack.tech';
+    }
+
+    // Check if the caller is the verified owner of the existing card document
+    function isCardOwner() {
+      return hasVerifiedEmail() &&
+             resource.data.ownerEmail is string &&
+             request.auth.token.email.lower() == resource.data.ownerEmail.lower();
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Validate document contains only allowed fields
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate that specified immutable fields have not been modified, added, or removed
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate required string length
+    function isValidString(data, field, minLen, maxLen) {
+      return data[field] is string &&
+             data[field].size() >= minLen &&
+             data[field].size() <= maxLen;
+    }
+
+    // Validate optional string length (if present, must be string within bounds)
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             (data[field] is string &&
+              data[field].size() >= minLen &&
+              data[field].size() <= maxLen);
+    }
+
+    // Validate lowercase URL slug format (3-64 chars)
+    function isValidSlug(slug) {
+      return slug is string &&
+             slug.matches('^[a-z0-9][a-z0-9_-]{1,62}[a-z0-9]$');
+    }
+
+    // Validate email format
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() <= 254 &&
+             email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    // Validate optional website string (0-300 chars, disallows dangerous URI schemes)
+    function isValidOptionalWebsite(data) {
+      return !('website' in data) ||
+             (data.website is string &&
+              data.website.size() <= 300 &&
+              !data.website.lower().matches('^\\s*(javascript|data|vbscript):.*'));
+    }
+
+    // Validate optional compressed base64 image data URL (0-350000 chars)
+    function isValidOptionalPhotoDataUrl(data) {
+      return !('photoDataUrl' in data) ||
+             (data.photoDataUrl is string &&
+              data.photoDataUrl.size() <= 350000 &&
+              (data.photoDataUrl.size() == 0 ||
+               data.photoDataUrl.matches('^data:image/(webp|jpeg|jpg|png);base64,.*')));
+    }
+
+    // Validate optional timestamp or bounded ISO date string
+    function isValidOptionalTimestamp(data, field) {
+      return !(field in data) ||
+             data[field] is timestamp ||
+             (data[field] is string && data[field].size() <= 64);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidCard(data, slug) {
+      return hasOnlyAllowedFields(data, [
+               'slug', 'ownerEmail', 'industry', 'theme', 'layout',
+               'name', 'role', 'brokerage', 'phone', 'email',
+               'location', 'ctaLabel', 'website', 'legal',
+               'photoDataUrl', 'updatedAt', 'createdAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'slug', 'ownerEmail', 'industry', 'theme', 'layout', 'name'
+             ]) &&
+             isValidSlug(slug) &&
+             data.slug is string && data.slug == slug &&
+             isValidEmail(data.ownerEmail) && data.ownerEmail == data.ownerEmail.lower() &&
+             data.industry in ['realtors', 'auto', 'builders'] &&
+             isValidString(data, 'theme', 1, 40) &&
+             data.layout in ['hero', 'corner', 'type'] &&
+             isValidString(data, 'name', 1, 100) &&
+             isValidOptionalString(data, 'role', 0, 120) &&
+             isValidOptionalString(data, 'brokerage', 0, 120) &&
+             isValidOptionalString(data, 'phone', 0, 40) &&
+             isValidOptionalString(data, 'email', 0, 120) &&
+             isValidOptionalString(data, 'location', 0, 120) &&
+             isValidOptionalString(data, 'ctaLabel', 0, 80) &&
+             isValidOptionalWebsite(data) &&
+             isValidOptionalString(data, 'legal', 0, 200) &&
+             isValidOptionalPhotoDataUrl(data) &&
+             isValidOptionalTimestamp(data, 'updatedAt') &&
+             isValidOptionalTimestamp(data, 'createdAt');
+    }
+
+    // Verify Card Owner only modifies editable profile fields
+    function isOwnerEditableUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+               'name', 'role', 'brokerage', 'phone', 'email',
+               'location', 'ctaLabel', 'website', 'legal',
+               'photoDataUrl', 'theme', 'layout', 'updatedAt'
+             ]) &&
+             areImmutableFieldsUnchanged([
+               'slug', 'ownerEmail', 'industry', 'createdAt'
+             ]);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /cards/{slug} {
+      // Public single-card read for NFC tap visitors (dbcard.page/<slug>)
+      allow get: if true;
+
+      // Collection queries restricted to verified Admin only (prevents scraping)
+      allow list: if isAdmin();
+
+      // Only verified Admin can create new cards with full schema validation
+      allow create: if isAdmin() &&
+                       isValidCard(request.resource.data, slug);
+
+      // Verified Admin can update any allowed field (slug remains immutable);
+      // Verified Card Owner can only update their own editable profile fields
+      allow update: if isValidCard(request.resource.data, slug) &&
+                       areImmutableFieldsUnchanged(['slug']) &&
+                       (isAdmin() || (isCardOwner() && isOwnerEditableUpdate()));
+
+      // Only verified Admin can delete cards
+      allow delete: if isAdmin();
+    }
+
+    // Default deny for all other collections and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
