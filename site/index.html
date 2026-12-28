@@ -18,7 +18,7 @@
       <!-- Responsive Signup Shell (Unified Obsidian Header + Crisp White Form across Mobile, Tablet & Desktop) -->
       <section class="signup-shell" id="signupCard" aria-labelledby="signupHeading">
         <header class="shell-rail">
-          <span class="version-badge" aria-label="Design version">v2.13</span>
+          <span class="version-badge" aria-label="Design version">v2.14</span>
           <div class="rail-brand-row">
             <div class="logo-slot" id="brandLogoSlot">
               <img
@@ -246,10 +246,16 @@
             </div>
 
             <div class="form-actions-bar">
-              <p class="signin-prompt">
-                Already have an account?
-                <button type="button" class="link-btn" id="showSignInBtn">Sign in</button>
-              </p>
+              <div class="auth-footer-stack">
+                <p class="signin-prompt" id="signedOutFooterPrompt">
+                  Already have an account?
+                  <button type="button" class="link-btn" id="showSignInBtn">Sign in</button>
+                </p>
+                <p class="signin-prompt auth-signed-in-pill" id="authSessionBanner" hidden>
+                  Signed in as <strong id="authSessionEmail"></strong> ·
+                  <button type="button" class="link-btn" id="signOutBtn">Sign out</button>
+                </p>
+              </div>
               <button type="submit" class="submit-btn" id="submitBtn">Continue</button>
             </div>
           </form>
@@ -259,7 +265,7 @@
       <!-- Step 2: /Style — 4-Door Card Styling Workspace & Live Page Preview -->
       <section class="signup-shell signup-shell--style" id="styleCard" hidden aria-labelledby="styleHeading">
         <header class="shell-rail">
-          <span class="version-badge" aria-label="Design version">v2.13 · Scan &amp; Share</span>
+          <span class="version-badge" aria-label="Design version">v2.14</span>
           <div class="rail-brand-row">
             <div class="logo-slot">
               <img
@@ -689,10 +695,22 @@
             />
           </div>
           <h1 id="signInHeading">Sign in</h1>
-          <p class="subtitle">Enter your account email and we'll send a one-tap sign-in link.</p>
+          <p class="subtitle" id="signInSubtitle">Continue with Google or get a one-tap magic link by email—no password needed.</p>
         </div>
 
         <div class="compact-body">
+          <button type="button" class="google-auth-btn" id="googleSignInBtn">
+            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/>
+              <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29a11.99 11.99 0 0 0 0 10.76l3.98-3.09z"/>
+              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+            </svg>
+            <span>Continue with Google</span>
+          </button>
+
+          <div class="auth-or-divider"><span>or send a one-tap magic link</span></div>
+
           <form id="signInForm" class="stack-form" novalidate>
             <div class="field">
               <label for="signInEmail"><span>Account E-Mail</span></label>
@@ -705,7 +723,7 @@
                 required
               />
             </div>
-            <button type="submit" class="submit-btn submit-btn--full">Send Sign-In Link</button>
+            <button type="submit" class="submit-btn submit-btn--full" id="sendMagicLinkBtn">Send Magic Sign-In Link</button>
           </form>
           <p class="notice" id="signInNotice" hidden></p>
 
@@ -728,17 +746,51 @@
               alt="dBCard"
             />
           </div>
-          <h1 id="readyHeading">Details saved</h1>
-          <p class="subtitle">
-            Ready to generate <strong id="readySlugText">dbcard.page/JaneDoe</strong>.
+          <h1 id="readyHeading">Review &amp; publish your card</h1>
+          <p class="subtitle" id="readySubtitle">
+            Ready to publish <strong id="readySlugText">dbcard.page/JaneDoe</strong> live to the cloud.
           </p>
         </div>
         <div class="compact-body">
           <dl class="summary-list" id="summaryList"></dl>
+
+          <div class="cloud-publish-box" id="cloudPublishBox">
+            <div id="publishSignedOutActions">
+              <h2 class="cloud-publish-title" id="publishGateHeading">Verify ownership to publish live</h2>
+              <p class="cloud-publish-copy" id="publishGateCopy">
+                Confirm your account with one tap so only you can edit <strong id="publishGateSlug">dbcard.page/YourName</strong> later.
+              </p>
+              <div class="cloud-publish-btns">
+                <button type="button" class="google-auth-btn" id="readyGooglePublishBtn">
+                  <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/>
+                    <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29a11.99 11.99 0 0 0 0 10.76l3.98-3.09z"/>
+                    <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+                  </svg>
+                  <span>Continue with Google &amp; Publish</span>
+                </button>
+                <button type="button" class="submit-btn submit-btn--full" id="readyMagicPublishBtn">
+                  Email Magic Link to Publish
+                </button>
+              </div>
+            </div>
+
+            <div id="publishSignedInActions" hidden>
+              <h2 class="cloud-publish-title" id="publishSignedInHeading">Signed in &amp; ready to publish</h2>
+              <p class="cloud-publish-copy" id="publishSignedInCopy"></p>
+              <button type="button" class="submit-btn submit-btn--full" id="publishCloudNowBtn">
+                Publish Live Card Now →
+              </button>
+            </div>
+
+            <p class="notice" id="publishStatusBanner" hidden></p>
+          </div>
+
           <div class="form-actions-bar">
             <button type="button" class="secondary-btn" id="editAgainBtn">← Edit Details</button>
             <button type="button" class="secondary-btn" id="editStyleAgainBtn">← Change Style</button>
-            <button type="button" class="submit-btn" id="viewLiveCardBtn">View Live Card →</button>
+            <button type="button" class="submit-btn" id="viewLiveCardBtn">Open Card →</button>
           </div>
         </div>
       </section>
@@ -857,7 +909,7 @@
             <span class="dbc-btn-meta">Share</span>
           </button>
 
-          <footer class="dbc-footer">
+          <footer class="dbc-footer" id="pubCardFooter">
             <a href="/Create" class="dbc-footer-link">dbcard.page</a>
           </footer>
         </div>

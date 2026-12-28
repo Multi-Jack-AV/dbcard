@@ -1,13 +1,22 @@
 import { INDUSTRIES, THEMES, MINI_CARD_PALETTES } from "./themes.js";
 import { renderQrSvg } from "./qr.js";
+import { FIREBASE_CONFIG, isFirebaseConfigured, isAdminEmail } from "./firebase-config.js";
 
 const DRAFT_KEY = "dbcard_mvp_signup_draft";
+const LAST_SLUG_KEY = "dbcard_last_slug";
+const MAGIC_EMAIL_KEY = "dbcard_magic_email";
 const RESERVED_SLUGS = new Set(["create", "style", "admin", "signin", "login", "edit", "catalog", "api"]);
 
-// Pre-Firebase local collision seed so duplicate-name handling (e.g. "John Smith") works out of the box.
-// When Firestore is connected, replace/augment isSlugTaken() with a live cards/{lookupSlug} check.
-const DEMO_TAKEN_SLUGS = new Set(["johnsmith", "jacksonholloway"]);
+// Local collision fallback only used when Firebase is offline/unconfigured
+const DEMO_TAKEN_SLUGS = new Set(["johnsmith"]);
 const STOP_WORDS = new Set(["llc", "inc", "corp", "co", "ltd", "pllc", "pc", "the", "and", "of", "at", "for", "group"]);
+
+let fb = null;
+let fbInitPromise = null;
+let currentUser = null;
+let pendingEditSlug = "";
+const slugAvailabilityCache = new Map(); // lookupSlug -> { exists: boolean, ownerEmail: string, data: object | null }
+let slugCheckTimer = null;
 
 const SEEDED_PUBLIC_CARDS = {
   jacksonholloway: {
@@ -96,9 +105,50 @@ function alnumCount(raw) {
   return ((raw || "").match(/[A-Za-z0-9]/g) || []).length;
 }
 
+function isSlugOwnedByCurrentUser(ownerEmailLower) {
+  if (!currentUser?.email) return false;
+  const userEmail = currentUser.email.trim().toLowerCase();
+  return isAdminEmail(userEmail) || (Boolean(ownerEmailLower) && ownerEmailLower === userEmail);
+}
+
 function isSlugTaken(lookupSlug) {
   if (!lookupSlug) return false;
-  return DEMO_TAKEN_SLUGS.has(lookupSlug);
+  if (slugAvailabilityCache.has(lookupSlug)) {
+    const entry = slugAvailabilityCache.get(lookupSlug);
+    if (!entry.exists) return false;
+    return !isSlugOwnedByCurrentUser(entry.ownerEmail);
+  }
+  if (!isFirebaseConfigured()) {
+    return DEMO_TAKEN_SLUGS.has(lookupSlug);
+  }
+  return false;
+}
+
+async function checkSlugAvailabilityLive(lookupSlug, { force = false } = {}) {
+  if (!lookupSlug || alnumCount(lookupSlug) < 3 || RESERVED_SLUGS.has(lookupSlug)) return false;
+  if (!force && slugAvailabilityCache.has(lookupSlug)) {
+    return isSlugTaken(lookupSlug);
+  }
+  const client = await ensureFirebase();
+  if (!client) return isSlugTaken(lookupSlug);
+
+  try {
+    const snap = await client.getDoc(client.doc(client.db, "cards", lookupSlug));
+    const data = snap.exists() ? snap.data() : null;
+    slugAvailabilityCache.set(lookupSlug, {
+      exists: snap.exists(),
+      ownerEmail: String(data?.ownerEmail || "").trim().toLowerCase(),
+      data,
+    });
+  } catch (err) {
+    console.warn("Slug availability check failed:", err);
+  }
+
+  const activeLookup = normalizeLookupSlug(currentDisplaySlug());
+  if (activeLookup === lookupSlug || !slugConflictBox.hidden) {
+    renderSlugConflictState(currentDisplaySlug());
+  }
+  return isSlugTaken(lookupSlug);
 }
 
 function capitalizeToken(w) {
@@ -312,6 +362,14 @@ function updateSlugPreview({ whileTyping = false } = {}) {
   const railSlug = document.getElementById("railSlugText");
   if (railSlug) railSlug.textContent = urlText;
   renderSlugConflictState(display);
+
+  const lookup = normalizeLookupSlug(display);
+  clearTimeout(slugCheckTimer);
+  if (lookup && alnumCount(display) >= 3 && !RESERVED_SLUGS.has(lookup)) {
+    slugCheckTimer = setTimeout(() => {
+      checkSlugAvailabilityLive(lookup);
+    }, 220);
+  }
 }
 
 fullNameIn.addEventListener("input", () => {
@@ -1185,7 +1243,7 @@ function clearError(inputEl, errId) {
   el.hidden = true;
 }
 
-document.getElementById("signupForm").addEventListener("submit", (e) => {
+document.getElementById("signupForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   let valid = true;
 
@@ -1195,6 +1253,10 @@ document.getElementById("signupForm").addEventListener("submit", (e) => {
   }
   const displaySlug = currentDisplaySlug();
   const lookupSlug = normalizeLookupSlug(displaySlug);
+
+  if (lookupSlug && alnumCount(displaySlug) >= 3 && !RESERVED_SLUGS.has(lookupSlug) && isFirebaseConfigured()) {
+    await checkSlugAvailabilityLive(lookupSlug, { force: true });
+  }
 
   if (!name || alnumCount(displaySlug) < 3) {
     setError(fullNameIn, "errName", "Enter your full name (at least 3 letters).");
@@ -2954,7 +3016,192 @@ saveStyleContinueBtn.addEventListener("click", () => {
   renderReadySummary(fullPayload);
 });
 
-function renderReadySummary(payload) {
+function buildFirestoreCardPayload(payload, existingDoc = null) {
+  const now = new Date().toISOString();
+  const lookupSlug = normalizeLookupSlug(payload.displaySlug || payload.slug || pascalFromName(payload.name));
+  const displaySlug = cleanDisplaySlug(payload.displaySlug || pascalFromName(payload.name)) || lookupSlug;
+  const ownerEmail = String(payload.ownerEmail || currentUser?.email || "").trim().toLowerCase();
+  const industry = INDUSTRIES[payload.industry] ? payload.industry : "realtors";
+  const theme = THEMES[payload.theme] ? payload.theme : INDUSTRIES[industry].themes[0].key;
+  const layout = ["hero", "corner", "type"].includes(payload.layout) ? payload.layout : "hero";
+  const door = ["template", "upload", "ai", "designer"].includes(payload.door) ? payload.door : "template";
+  const cardOrientation = payload.cardOrientation === "landscape" ? "landscape" : "portrait";
+  const customCardFit = payload.customCardFit === "contain" ? "contain" : "cover";
+
+  const cleanLinks = (Array.isArray(payload.links) ? payload.links : [])
+    .map((l, idx) => {
+      const url = normalizeWebsite(l?.url || "");
+      const label = String(l?.label || "Link").trim().slice(0, 60);
+      if (!url || !label) return null;
+      return {
+        id: String(l?.id || `lnk_${idx + 1}`).slice(0, 40),
+        label,
+        url: url.slice(0, 300),
+      };
+    })
+    .filter(Boolean)
+    .slice(0, 12);
+
+  const docData = {
+    slug: lookupSlug,
+    displaySlug: displaySlug.slice(0, 64),
+    ownerEmail: ownerEmail.slice(0, 254),
+    ownerUid: existingDoc?.ownerUid || currentUser?.uid || "",
+    accountType: existingDoc?.accountType || "personal",
+    domain: existingDoc?.domain || "dbcard.page",
+    tier: existingDoc?.tier || "starter",
+    name: String(payload.name || "Card Owner").trim().slice(0, 100),
+    industry,
+    theme: String(theme).slice(0, 40),
+    layout,
+    door,
+    cardOrientation,
+    role: String(payload.role || "").trim().slice(0, 120),
+    businessName: String(payload.businessName || "").trim().slice(0, 120),
+    brokerage: String(payload.businessName || "").trim().toUpperCase().slice(0, 120),
+    phone: String(payload.phone || "").trim().slice(0, 40),
+    email: String(payload.email || "").trim().slice(0, 120),
+    useDifferentDisplayEmail: Boolean(payload.useDifferentDisplayEmail),
+    website: normalizeWebsite(payload.website || "").slice(0, 300),
+    links: cleanLinks,
+    photoDataUrl: String(payload.photoDataUrl || "").slice(0, 400000),
+    photoZoom: Math.min(300, Math.max(50, Number(payload.photoZoom) || 100)),
+    photoPosY: Math.min(100, Math.max(0, Number.isFinite(Number(payload.photoPosY)) ? Number(payload.photoPosY) : 22)),
+    customCardDataUrl: String(payload.customCardDataUrl || "").slice(0, 550000),
+    customCardFit,
+    customCardZoom: Math.min(250, Math.max(50, Number(payload.customCardZoom) || 100)),
+    isScannedPaper: Boolean(payload.isScannedPaper),
+    aiSourceUrl: String(payload.aiSourceUrl || "").trim().slice(0, 300),
+    designerRefUrl: String(payload.designerRefUrl || "").trim().slice(0, 300),
+    designerBrief: String(payload.designerBrief || "").trim().slice(0, 500),
+    createdAt: existingDoc?.createdAt || now,
+    updatedAt: now,
+  };
+
+  if (Array.isArray(existingDoc?.unlockedCatalogIds)) {
+    docData.unlockedCatalogIds = existingDoc.unlockedCatalogIds;
+  }
+  return docData;
+}
+
+function setPublishStatusBanner(message, kind = "info") {
+  const banner = document.getElementById("publishStatusBanner");
+  if (!banner) return;
+  if (!message) {
+    banner.hidden = true;
+    banner.textContent = "";
+    banner.className = "notice";
+    return;
+  }
+  banner.className = `notice${kind === "success" ? " notice--success" : kind === "error" ? " notice--error" : ""}`;
+  banner.textContent = message;
+  banner.hidden = false;
+}
+
+function refreshReadyPublishUI(payload) {
+  if (!payload) return;
+  const displaySlug = payload.displaySlug || pascalFromName(payload.name) || "YourName";
+  const ownerEmail = String(payload.ownerEmail || "").trim().toLowerCase();
+  const signedOutWrap = document.getElementById("publishSignedOutActions");
+  const signedInWrap = document.getElementById("publishSignedInActions");
+  const publishBox = document.getElementById("cloudPublishBox");
+  const gateSlug = document.getElementById("publishGateSlug");
+  const magicBtn = document.getElementById("readyMagicPublishBtn");
+  const signedInCopy = document.getElementById("publishSignedInCopy");
+
+  if (gateSlug) gateSlug.textContent = `dbcard.page/${displaySlug}`;
+  if (magicBtn) {
+    magicBtn.textContent = ownerEmail ? `Email Magic Link to ${ownerEmail}` : "Email Magic Link to Publish";
+  }
+
+  const userEmail = currentUser?.email ? currentUser.email.trim().toLowerCase() : "";
+  const isVerifiedOwnerSession = Boolean(userEmail) && (userEmail === ownerEmail || isAdminEmail(userEmail));
+
+  if (publishBox && !publishBox.dataset.justPublished) {
+    publishBox.classList.remove("is-published");
+  }
+
+  if (isVerifiedOwnerSession) {
+    signedOutWrap.hidden = true;
+    signedInWrap.hidden = false;
+    signedInCopy.textContent = `Signed in as ${userEmail}. Tap below to save dbcard.page/${displaySlug} live to Cloud Firestore.`;
+  } else {
+    signedInWrap.hidden = true;
+    signedOutWrap.hidden = false;
+  }
+}
+
+async function publishPayloadToFirestore(payload) {
+  const client = await ensureFirebase();
+  if (!client) {
+    setPublishStatusBanner("Firebase is not configured yet in site/firebase-config.js.", "error");
+    return false;
+  }
+  if (!currentUser?.email) {
+    setPublishStatusBanner("Sign in with Google or an email magic link first to publish your card.", "error");
+    return false;
+  }
+
+  const publishNowBtn = document.getElementById("publishCloudNowBtn");
+  if (publishNowBtn) publishNowBtn.disabled = true;
+  setPublishStatusBanner("Publishing your card live to Dallas Cloud Firestore...", "info");
+
+  try {
+    const lookupSlug = normalizeLookupSlug(payload.displaySlug || payload.slug || pascalFromName(payload.name));
+    const cardRef = client.doc(client.db, "cards", lookupSlug);
+    const existingSnap = await client.getDoc(cardRef);
+    const existingData = existingSnap.exists() ? existingSnap.data() : null;
+
+    if (existingData && !isSlugOwnedByCurrentUser(String(existingData.ownerEmail || "").toLowerCase())) {
+      setPublishStatusBanner(
+        `dbcard.page/${payload.displaySlug} is already owned by another account. Click "← Edit Details" to pick a different link.`,
+        "error",
+      );
+      return false;
+    }
+
+    const cardDoc = buildFirestoreCardPayload(payload, existingData);
+    await client.setDoc(cardRef, cardDoc);
+
+    slugAvailabilityCache.set(lookupSlug, {
+      exists: true,
+      ownerEmail: cardDoc.ownerEmail,
+      data: cardDoc,
+    });
+    try {
+      window.localStorage.setItem(LAST_SLUG_KEY, cardDoc.displaySlug);
+    } catch {
+      // ignore storage errors
+    }
+
+    const publishBox = document.getElementById("cloudPublishBox");
+    if (publishBox) {
+      publishBox.dataset.justPublished = "true";
+      publishBox.classList.add("is-published");
+    }
+    document.getElementById("readyHeading").textContent = "Your card is live!";
+    document.getElementById("publishSignedOutActions").hidden = true;
+    document.getElementById("publishSignedInActions").hidden = false;
+    document.getElementById("publishSignedInHeading").textContent = `Published live at dbcard.page/${cardDoc.displaySlug} ✓`;
+    document.getElementById("publishSignedInCopy").textContent =
+      "Saved in Dallas Cloud Firestore. You can open your live card now or update it anytime.";
+    if (publishNowBtn) {
+      publishNowBtn.textContent = "Save Changes Again";
+      publishNowBtn.disabled = false;
+    }
+    document.getElementById("viewLiveCardBtn").textContent = "Open Live Card →";
+    setPublishStatusBanner(`Live in the cloud! Tap "Open Live Card →" below to view /${cardDoc.displaySlug}.`, "success");
+    return true;
+  } catch (err) {
+    console.error("Firestore publish error:", err);
+    setPublishStatusBanner(err?.message || "Could not publish card to Firestore. Please try again.", "error");
+    return false;
+  } finally {
+    if (publishNowBtn) publishNowBtn.disabled = false;
+  }
+}
+
+function renderReadySummary(payload, { autoPublishIfSignedIn = false } = {}) {
   const doorLabels = {
     template: "Template Builder (Included)",
     upload: payload.isScannedPaper
@@ -2967,6 +3214,16 @@ function renderReadySummary(payload) {
     INDUSTRIES[payload.industry]?.themes.find((t) => t.key === payload.theme)?.label ||
     THEMES[payload.theme]?.specTitle ||
     "Gallery White";
+
+  const publishBox = document.getElementById("cloudPublishBox");
+  if (publishBox) {
+    delete publishBox.dataset.justPublished;
+    publishBox.classList.remove("is-published");
+  }
+  document.getElementById("readyHeading").textContent = "Review & publish your card";
+  document.getElementById("publishSignedInHeading").textContent = "Signed in & ready to publish";
+  document.getElementById("publishCloudNowBtn").textContent = "Publish Live Card Now →";
+  setPublishStatusBanner("");
 
   document.getElementById("readySlugText").textContent = `dbcard.page/${payload.displaySlug}`;
   const list = document.getElementById("summaryList");
@@ -2998,6 +3255,8 @@ function renderReadySummary(payload) {
     list.appendChild(div);
   });
 
+  refreshReadyPublishUI(payload);
+
   document.body.classList.remove("is-public-card");
   publicCardSection.hidden = true;
   signupCard.hidden = true;
@@ -3006,6 +3265,11 @@ function renderReadySummary(payload) {
   readyCard.hidden = false;
   readyCard.dataset.liveSlug = payload.displaySlug || "YourName";
   window.scrollTo({ top: 0, behavior: "smooth" });
+
+  const userEmail = currentUser?.email ? currentUser.email.trim().toLowerCase() : "";
+  if (autoPublishIfSignedIn && userEmail && (userEmail === String(payload.ownerEmail || "").toLowerCase() || isAdminEmail(userEmail))) {
+    publishPayloadToFirestore(payload);
+  }
 }
 
 document.getElementById("editAgainBtn").addEventListener("click", () => {
@@ -3342,158 +3606,559 @@ function buildLivePublicLinkEl(linkObj) {
   return a;
 }
 
-function openPublicCardStep(rawSegment, { pushRoute = false } = {}) {
-  const profile = resolvePublicCardProfile(rawSegment);
-  const params = new URLSearchParams(window.location.search);
-  const overrideTheme = params.get("theme");
-  const overrideLayout = params.get("layout");
-  const overrideOrientation = params.get("orientation");
-  if (overrideTheme && THEMES[overrideTheme]) {
-    profile.theme = overrideTheme;
+async function openPublicCardStep(rawSegment, { pushRoute = false, wantsEdit = false } = {}) {
+  const cleanedSeg = cleanDisplaySlug(rawSegment);
+  const exactLookup = normalizeLookupSlug(cleanedSeg);
+  let profile = resolvePublicCardProfile(rawSegment);
+
+  // Render immediate local/cached fallback first so there is zero blank delay, then hydrate from live Firestore
+  const applyProfileToPublicDom = (prof) => {
+    const params = new URLSearchParams(window.location.search);
+    const overrideTheme = params.get("theme");
+    const overrideLayout = params.get("layout");
+    const overrideOrientation = params.get("orientation");
+    if (overrideTheme && THEMES[overrideTheme]) {
+      prof.theme = overrideTheme;
+    }
+    if (overrideLayout && ["hero", "corner", "type"].includes(overrideLayout)) {
+      prof.layout = overrideLayout;
+    }
+    if (overrideOrientation && ["landscape", "portrait"].includes(overrideOrientation)) {
+      prof.cardOrientation = overrideOrientation;
+    }
+
+    activePublicProfile = prof;
+    setPubCardFlipped(false);
+
+    const themeKey = prof.theme && THEMES[prof.theme] ? prof.theme : "gen_multijack";
+    const themeDef = THEMES[themeKey];
+    const layout = prof.layout || "corner";
+
+    pubViewport.dataset.theme = themeKey;
+    pubViewport.dataset.scheme = themeDef.scheme;
+    pubViewport.dataset.layout = layout;
+    pubViewport.dataset.orientation =
+      prof.cardOrientation === "landscape" ? "landscape" : "portrait";
+
+    const scale = (Number(prof.photoZoom) || 100) / 100;
+    const posY = `${Number.isFinite(Number(prof.photoPosY)) ? prof.photoPosY : 22}%`;
+    const cardZoom = (Number(prof.customCardZoom) || 100) / 100;
+    pubViewport.style.setProperty("--photo-zoom", String(scale));
+    pubViewport.style.setProperty("--photo-pos-y", posY);
+    pubViewport.style.setProperty("--custom-card-fit", prof.customCardFit === "contain" ? "contain" : "cover");
+    pubViewport.style.setProperty("--custom-card-zoom", String(cardZoom));
+
+    const biz = (prof.businessName || prof.brokerage || "").trim();
+    const heroBizEl = document.getElementById("pubCardHeroBrokerage");
+    const topBizEl = document.getElementById("pubCardBrokerage");
+    const backBizEl = document.getElementById("pubCardBackBrand");
+    if (biz) {
+      const upper = biz.toUpperCase();
+      heroBizEl.textContent = upper;
+      heroBizEl.hidden = false;
+      topBizEl.textContent = upper;
+      backBizEl.textContent = upper;
+      backBizEl.hidden = false;
+    } else {
+      heroBizEl.textContent = "";
+      heroBizEl.hidden = true;
+      topBizEl.textContent = "";
+      backBizEl.textContent = "";
+      backBizEl.hidden = true;
+    }
+
+    const pubCustomArt = document.getElementById("pubCardCustomArt");
+    if (prof.door === "upload" && prof.customCardDataUrl) {
+      pubCustomArt.innerHTML = "";
+      const img = document.createElement("img");
+      img.src = prof.customCardDataUrl;
+      img.alt = prof.name || "Business card";
+      pubCustomArt.appendChild(img);
+      pubCustomArt.hidden = false;
+    } else {
+      pubCustomArt.innerHTML = "";
+      pubCustomArt.hidden = true;
+    }
+
+    const usesPhoto = layout === "hero" || layout === "corner";
+    const hasPhoto = usesPhoto && Boolean(prof.photoDataUrl);
+    const pubAvatar = document.getElementById("pubCardAvatar");
+    const pubHero = document.getElementById("pubCardHeroContent");
+    if (hasPhoto) {
+      pubAvatar.innerHTML = "";
+      const avImg = document.createElement("img");
+      avImg.src = prof.photoDataUrl;
+      avImg.alt = prof.name || "";
+      pubAvatar.appendChild(avImg);
+
+      pubHero.innerHTML = "";
+      const heroImg = document.createElement("img");
+      heroImg.src = prof.photoDataUrl;
+      heroImg.alt = prof.name || "";
+      pubHero.appendChild(heroImg);
+    } else {
+      pubAvatar.textContent = getInitials(prof.name);
+      pubHero.innerHTML = HERO_PORTRAIT_SVG;
+    }
+
+    document.getElementById("pubCardName").textContent = prof.name;
+
+    const roleEl = document.getElementById("pubCardRole");
+    const roleText = (prof.role || "").trim();
+    roleEl.textContent = roleText;
+    roleEl.hidden = !roleText;
+
+    const phoneRow = document.getElementById("pubCardPhoneRow");
+    document.getElementById("pubCardPhone").textContent = prof.phone || "";
+    phoneRow.hidden = !prof.phone;
+
+    const emailText = (prof.email || "").trim();
+    const emailEl = document.getElementById("pubCardEmail");
+    emailEl.textContent = emailText;
+    emailEl.hidden = !emailText;
+
+    const cleanWeb = (prof.website || "").replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    const webEl = document.getElementById("pubCardWebsite");
+    webEl.textContent = cleanWeb;
+    webEl.hidden = !cleanWeb;
+
+    document.getElementById("pubCardLegal").textContent = prof.legal || "";
+
+    const displaySlug = prof.displaySlug || pascalFromName(prof.name) || "Card";
+    document.getElementById("pubCardBackSlug").textContent = `dbcard.page/${displaySlug}`;
+    document.getElementById("pubCardBackQrBox").innerHTML = renderQrSvg(`https://dbcard.page/${displaySlug}`, {
+      dark: "#111111",
+      light: "#ffffff",
+      margin: 1,
+    });
+
+    const dial = toE164Dial(prof.phone);
+    const callBtn = document.getElementById("pubCallBtn");
+    const textBtn = document.getElementById("pubTextBtn");
+    const emailBtn = document.getElementById("pubEmailBtn");
+
+    callBtn.href = dial ? `tel:${dial}` : "#";
+    callBtn.hidden = !dial;
+
+    const smsBody = prof.smsGreeting ? `?body=${encodeURIComponent(prof.smsGreeting)}` : "";
+    textBtn.href = dial ? `sms:${dial}${smsBody}` : "#";
+    textBtn.hidden = !dial;
+
+    emailBtn.href = emailText ? `mailto:${emailText}` : "#";
+    emailBtn.hidden = !emailText;
+
+    const linksStack = document.getElementById("pubLinksStack");
+    linksStack.innerHTML = "";
+    (prof.links || []).forEach((l) => linksStack.appendChild(buildLivePublicLinkEl(l)));
+
+    signupCard.hidden = true;
+    styleCard.hidden = true;
+    signInCard.hidden = true;
+    readyCard.hidden = true;
+    publicCardSection.hidden = false;
+    document.body.classList.add("is-public-card");
+    document.title = `${prof.name} — dbcard.page/${displaySlug}`;
+
+    const canonicalPath = `/${displaySlug}${wantsEdit ? "/edit" : ""}${window.location.search || ""}`;
+    if (pushRoute) {
+      window.history.pushState({ step: "public", slug: displaySlug }, document.title, canonicalPath);
+    } else if (window.location.pathname !== `/${displaySlug}` && !wantsEdit) {
+      window.history.replaceState({ step: "public", slug: displaySlug }, document.title, canonicalPath);
+    }
+  };
+
+  applyProfileToPublicDom(profile);
+  window.scrollTo({ top: 0, behavior: "instant" });
+
+  // Fetch authoritative live card from Dallas Cloud Firestore
+  if (exactLookup && isFirebaseConfigured()) {
+    const client = await ensureFirebase();
+    if (client) {
+      try {
+        const snap = await client.getDoc(client.doc(client.db, "cards", exactLookup));
+        if (snap.exists()) {
+          const cloudData = snap.data();
+          slugAvailabilityCache.set(exactLookup, {
+            exists: true,
+            ownerEmail: String(cloudData.ownerEmail || "").trim().toLowerCase(),
+            data: cloudData,
+          });
+          profile = {
+            ...cloudData,
+            businessName: cloudData.businessName || cloudData.brokerage || "",
+            displaySlug: cloudData.displaySlug || cleanedSeg || pascalFromName(cloudData.name),
+          };
+          applyProfileToPublicDom(profile);
+        }
+      } catch (err) {
+        console.warn("Live Firestore card read error:", err);
+      }
+    }
   }
-  if (overrideLayout && ["hero", "corner", "type"].includes(overrideLayout)) {
-    profile.layout = overrideLayout;
+
+  if (wantsEdit) {
+    triggerOwnerCardEdit(profile);
   }
-  if (overrideOrientation && ["landscape", "portrait"].includes(overrideOrientation)) {
-    profile.cardOrientation = overrideOrientation;
+}
+
+function hydrateDraftFromFirestoreCard(card) {
+  if (!card) return;
+  const mainWebsite = normalizeWebsite(card.website || "");
+  const allLinks = Array.isArray(card.links) ? card.links : [];
+  const extraLinks = allLinks.filter((l) => !mainWebsite || normalizeWebsite(l.url) !== mainWebsite);
+  const merged = {
+    ...card,
+    slug: card.slug || normalizeLookupSlug(card.displaySlug || card.name),
+    displaySlug: card.displaySlug || pascalFromName(card.name),
+    businessName: card.businessName || card.brokerage || "",
+    website: mainWebsite,
+    extraLinks,
+    links: allLinks,
+    useDifferentDisplayEmail:
+      typeof card.useDifferentDisplayEmail === "boolean"
+        ? card.useDifferentDisplayEmail
+        : Boolean(card.email && card.ownerEmail && card.email.toLowerCase() !== card.ownerEmail.toLowerCase()),
+  };
+  saveDraft(merged);
+  hydrateCreateFormFromDraft();
+}
+
+function triggerOwnerCardEdit(cardProfile) {
+  const prof = cardProfile || activePublicProfile;
+  if (!prof) return;
+  const ownerEmail = String(prof.ownerEmail || "").trim().toLowerCase();
+  if (ownerEmail && isSlugOwnedByCurrentUser(ownerEmail)) {
+    hydrateDraftFromFirestoreCard(prof);
+    openStyleStep({ pushRoute: true });
+    return;
   }
-
-  activePublicProfile = profile;
-  setPubCardFlipped(false);
-
-  const themeKey = profile.theme && THEMES[profile.theme] ? profile.theme : "gen_multijack";
-  const themeDef = THEMES[themeKey];
-  const layout = profile.layout || "corner";
-
-  pubViewport.dataset.theme = themeKey;
-  pubViewport.dataset.scheme = themeDef.scheme;
-  pubViewport.dataset.layout = layout;
-  pubViewport.dataset.orientation =
-    profile.cardOrientation === "landscape" ? "landscape" : "portrait";
-
-  const scale = (Number(profile.photoZoom) || 100) / 100;
-  const posY = `${Number.isFinite(Number(profile.photoPosY)) ? profile.photoPosY : 22}%`;
-  const cardZoom = (Number(profile.customCardZoom) || 100) / 100;
-  pubViewport.style.setProperty("--photo-zoom", String(scale));
-  pubViewport.style.setProperty("--photo-pos-y", posY);
-  pubViewport.style.setProperty("--custom-card-fit", profile.customCardFit === "contain" ? "contain" : "cover");
-  pubViewport.style.setProperty("--custom-card-zoom", String(cardZoom));
-
-  const biz = (profile.businessName || "").trim();
-  const heroBizEl = document.getElementById("pubCardHeroBrokerage");
-  const topBizEl = document.getElementById("pubCardBrokerage");
-  const backBizEl = document.getElementById("pubCardBackBrand");
-  if (biz) {
-    const upper = biz.toUpperCase();
-    heroBizEl.textContent = upper;
-    heroBizEl.hidden = false;
-    topBizEl.textContent = upper;
-    backBizEl.textContent = upper;
-    backBizEl.hidden = false;
-  } else {
-    heroBizEl.textContent = "";
-    heroBizEl.hidden = true;
-    topBizEl.textContent = "";
-    backBizEl.textContent = "";
-    backBizEl.hidden = true;
-  }
-
-  const pubCustomArt = document.getElementById("pubCardCustomArt");
-  if (profile.door === "upload" && profile.customCardDataUrl) {
-    pubCustomArt.innerHTML = `<img src="${profile.customCardDataUrl}" alt="${profile.name}" />`;
-    pubCustomArt.hidden = false;
-  } else {
-    pubCustomArt.innerHTML = "";
-    pubCustomArt.hidden = true;
-  }
-
-  const usesPhoto = layout === "hero" || layout === "corner";
-  const hasPhoto = usesPhoto && Boolean(profile.photoDataUrl);
-  const pubAvatar = document.getElementById("pubCardAvatar");
-  const pubHero = document.getElementById("pubCardHeroContent");
-  if (hasPhoto) {
-    pubAvatar.innerHTML = `<img src="${profile.photoDataUrl}" alt="${profile.name}" />`;
-    pubHero.innerHTML = `<img src="${profile.photoDataUrl}" alt="${profile.name}" />`;
-  } else {
-    pubAvatar.textContent = getInitials(profile.name);
-    pubHero.innerHTML = HERO_PORTRAIT_SVG;
-  }
-
-  document.getElementById("pubCardName").textContent = profile.name;
-
-  const roleEl = document.getElementById("pubCardRole");
-  const roleText = (profile.role || "").trim();
-  roleEl.textContent = roleText;
-  roleEl.hidden = !roleText;
-
-  const phoneRow = document.getElementById("pubCardPhoneRow");
-  document.getElementById("pubCardPhone").textContent = profile.phone || "";
-  phoneRow.hidden = !profile.phone;
-
-  const emailText = (profile.email || "").trim();
-  const emailEl = document.getElementById("pubCardEmail");
-  emailEl.textContent = emailText;
-  emailEl.hidden = !emailText;
-
-  const cleanWeb = (profile.website || "").replace(/^https?:\/\//i, "").replace(/\/+$/, "");
-  const webEl = document.getElementById("pubCardWebsite");
-  webEl.textContent = cleanWeb;
-  webEl.hidden = !cleanWeb;
-
-  document.getElementById("pubCardLegal").textContent = profile.legal || "";
-
-  const displaySlug = profile.displaySlug || pascalFromName(profile.name) || "Card";
-  document.getElementById("pubCardBackSlug").textContent = `dbcard.page/${displaySlug}`;
-  document.getElementById("pubCardBackQrBox").innerHTML = renderQrSvg(`https://dbcard.page/${displaySlug}`, {
-    dark: "#111111",
-    light: "#ffffff",
-    margin: 1,
-  });
-
-  const dial = toE164Dial(profile.phone);
-  const callBtn = document.getElementById("pubCallBtn");
-  const textBtn = document.getElementById("pubTextBtn");
-  const emailBtn = document.getElementById("pubEmailBtn");
-
-  callBtn.href = dial ? `tel:${dial}` : "#";
-  callBtn.hidden = !dial;
-
-  const smsBody = profile.smsGreeting ? `?body=${encodeURIComponent(profile.smsGreeting)}` : "";
-  textBtn.href = dial ? `sms:${dial}${smsBody}` : "#";
-  textBtn.hidden = !dial;
-
-  emailBtn.href = emailText ? `mailto:${emailText}` : "#";
-  emailBtn.hidden = !emailText;
-
-  const linksStack = document.getElementById("pubLinksStack");
-  linksStack.innerHTML = "";
-  (profile.links || []).forEach((l) => linksStack.appendChild(buildLivePublicLinkEl(l)));
-
+  pendingEditSlug = prof.displaySlug || prof.slug || "";
+  document.body.classList.remove("is-public-card");
+  publicCardSection.hidden = true;
   signupCard.hidden = true;
   styleCard.hidden = true;
-  signInCard.hidden = true;
   readyCard.hidden = true;
-  publicCardSection.hidden = false;
-  document.body.classList.add("is-public-card");
-  document.title = `${profile.name} — dbcard.page/${displaySlug}`;
-
-  const canonicalPath = `/${displaySlug}${window.location.search || ""}`;
-  if (pushRoute) {
-    window.history.pushState({ step: "public", slug: displaySlug }, document.title, canonicalPath);
-  } else if (window.location.pathname !== `/${displaySlug}`) {
-    window.history.replaceState({ step: "public", slug: displaySlug }, document.title, canonicalPath);
+  signInCard.hidden = false;
+  document.getElementById("signInHeading").textContent = `Edit dbcard.page/${pendingEditSlug}`;
+  document.getElementById("signInSubtitle").textContent =
+    "Sign in with the owner email or Google account connected to this card.";
+  if (ownerEmail) {
+    document.getElementById("signInEmail").value = ownerEmail;
   }
-  window.scrollTo({ top: 0, behavior: "instant" });
+  document.getElementById("signInNotice").hidden = true;
 }
+
+// Secret Owner Gesture on Public Card Footer: 2-second hold or triple-tap opens Owner Edit invisibly
+(() => {
+  const footer = document.getElementById("pubCardFooter");
+  if (!footer) return;
+  let holdTimer = null;
+  let tapCount = 0;
+  let tapResetTimer = null;
+
+  footer.addEventListener("pointerdown", () => {
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => {
+      triggerOwnerCardEdit(activePublicProfile);
+    }, 2000);
+  });
+  ["pointerup", "pointerleave", "pointercancel"].forEach((evt) => {
+    footer.addEventListener(evt, () => clearTimeout(holdTimer));
+  });
+  footer.addEventListener("click", (e) => {
+    tapCount += 1;
+    clearTimeout(tapResetTimer);
+    if (tapCount >= 3) {
+      e.preventDefault();
+      tapCount = 0;
+      triggerOwnerCardEdit(activePublicProfile);
+      return;
+    }
+    tapResetTimer = setTimeout(() => {
+      tapCount = 0;
+    }, 650);
+  });
+})();
+
+function updateAuthHeaderUI() {
+  const signedOutPrompt = document.getElementById("signedOutFooterPrompt");
+  const sessionBanner = document.getElementById("authSessionBanner");
+  const sessionEmailEl = document.getElementById("authSessionEmail");
+  if (!signedOutPrompt || !sessionBanner) return;
+
+  if (currentUser?.email) {
+    signedOutPrompt.hidden = true;
+    sessionEmailEl.textContent = currentUser.email;
+    sessionBanner.hidden = false;
+    if (!accountEmailIn.value.trim()) {
+      accountEmailIn.value = currentUser.email.trim().toLowerCase();
+    }
+  } else {
+    sessionBanner.hidden = true;
+    signedOutPrompt.hidden = false;
+  }
+
+  if (!readyCard.hidden) {
+    const draft = loadSavedDraft();
+    if (draft) refreshReadyPublishUI(draft);
+  }
+  if (!signupCard.hidden) {
+    renderSlugConflictState(currentDisplaySlug());
+  }
+}
+
+async function ensureFirebase() {
+  if (fb) return fb;
+  if (!isFirebaseConfigured()) return null;
+  if (fbInitPromise) return fbInitPromise;
+
+  fbInitPromise = (async () => {
+    try {
+      const [{ initializeApp }, authMod, fsMod] = await Promise.all([
+        import("https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js"),
+        import("https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js"),
+        import("https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js"),
+      ]);
+      const app = initializeApp(FIREBASE_CONFIG);
+      const auth = authMod.getAuth(app);
+      const db = fsMod.getFirestore(app);
+      fb = { auth, db, ...authMod, ...fsMod };
+
+      // Complete 1-tap Email Magic Link sign-in if arriving from inbox link
+      if (fb.isSignInWithEmailLink(auth, window.location.href)) {
+        let email = "";
+        try {
+          email = window.localStorage.getItem(MAGIC_EMAIL_KEY) || "";
+        } catch {
+          email = "";
+        }
+        if (!email) {
+          const draft = loadSavedDraft();
+          email = draft?.ownerEmail || window.prompt("Confirm your email address to complete sign-in:") || "";
+        }
+        if (email) {
+          try {
+            const cred = await fb.signInWithEmailLink(auth, email.trim(), window.location.href);
+            currentUser = cred.user;
+            try {
+              window.localStorage.removeItem(MAGIC_EMAIL_KEY);
+            } catch {
+              // ignore
+            }
+            const urlObj = new URL(window.location.href);
+            const shouldAutoPublish = urlObj.searchParams.get("publish") === "1";
+            urlObj.searchParams.delete("apiKey");
+            urlObj.searchParams.delete("oobCode");
+            urlObj.searchParams.delete("mode");
+            urlObj.searchParams.delete("lang");
+            urlObj.searchParams.delete("continueUrl");
+            urlObj.searchParams.delete("publish");
+            urlObj.searchParams.delete("auth");
+            window.history.replaceState({}, document.title, urlObj.pathname + (urlObj.search || ""));
+
+            if (shouldAutoPublish) {
+              const draft = loadSavedDraft();
+              if (draft && draft.name) {
+                renderReadySummary(draft, { autoPublishIfSignedIn: true });
+              }
+            }
+          } catch (err) {
+            console.error("Magic link completion error:", err);
+          }
+        }
+      }
+
+      await new Promise((resolve) => {
+        let resolved = false;
+        fb.onAuthStateChanged(auth, (user) => {
+          currentUser = user;
+          updateAuthHeaderUI();
+          if (!resolved) {
+            resolved = true;
+            resolve();
+          }
+        });
+      });
+
+      return fb;
+    } catch (err) {
+      console.error("Firebase SDK load error:", err);
+      fbInitPromise = null;
+      return null;
+    }
+  })();
+
+  return fbInitPromise;
+}
+
+async function loadOwnedCardAfterSignIn() {
+  const client = await ensureFirebase();
+  if (!client || !currentUser?.email) return false;
+  let candidateSlug = pendingEditSlug;
+  if (!candidateSlug) {
+    try {
+      candidateSlug = window.localStorage.getItem(LAST_SLUG_KEY) || "";
+    } catch {
+      candidateSlug = "";
+    }
+  }
+  if (!candidateSlug) {
+    const draft = loadSavedDraft();
+    candidateSlug = draft?.displaySlug || draft?.slug || "";
+  }
+  const lookup = normalizeLookupSlug(candidateSlug);
+  if (!lookup) return false;
+
+  try {
+    const snap = await client.getDoc(client.doc(client.db, "cards", lookup));
+    if (snap.exists()) {
+      const card = snap.data();
+      if (isSlugOwnedByCurrentUser(String(card.ownerEmail || "").toLowerCase())) {
+        pendingEditSlug = "";
+        hydrateDraftFromFirestoreCard(card);
+        openStyleStep({ pushRoute: true });
+        return true;
+      }
+    }
+  } catch (err) {
+    console.warn("Could not hydrate existing card after sign-in:", err);
+  }
+  return false;
+}
+
+function formatFirebaseAuthError(err) {
+  const code = err?.code || "";
+  if (code === "auth/operation-not-allowed") {
+    return "Enable Email Link (passwordless sign-in) under Authentication → Sign-in method → Email/Password in the Firebase Console, or use Continue with Google right above.";
+  }
+  if (code === "auth/popup-closed-by-user") {
+    return "Google sign-in window was closed before finishing.";
+  }
+  if (code === "auth/unauthorized-domain") {
+    return `Add "${window.location.hostname}" under Authentication → Settings → Authorized domains in the Firebase Console.`;
+  }
+  return err?.message || "Authentication failed. Please try again.";
+}
+
+document.getElementById("signOutBtn")?.addEventListener("click", async () => {
+  const client = await ensureFirebase();
+  if (client) {
+    await client.signOut(client.auth);
+  }
+  currentUser = null;
+  updateAuthHeaderUI();
+});
+
+document.getElementById("googleSignInBtn").addEventListener("click", async () => {
+  const btn = document.getElementById("googleSignInBtn");
+  const notice = document.getElementById("signInNotice");
+  notice.hidden = true;
+  btn.disabled = true;
+  try {
+    const client = await ensureFirebase();
+    if (!client) throw new Error("Firebase is not configured.");
+    const provider = new client.GoogleAuthProvider();
+    const cred = await client.signInWithPopup(client.auth, provider);
+    currentUser = cred.user;
+    updateAuthHeaderUI();
+    const loadedExisting = await loadOwnedCardAfterSignIn();
+    if (!loadedExisting) {
+      openCreateStep({ pushRoute: true });
+    }
+  } catch (err) {
+    notice.className = "notice notice--error";
+    notice.textContent = formatFirebaseAuthError(err);
+    notice.hidden = false;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("readyGooglePublishBtn").addEventListener("click", async () => {
+  const btn = document.getElementById("readyGooglePublishBtn");
+  btn.disabled = true;
+  setPublishStatusBanner("");
+  try {
+    const client = await ensureFirebase();
+    if (!client) throw new Error("Firebase is not configured.");
+    const provider = new client.GoogleAuthProvider();
+    const cred = await client.signInWithPopup(client.auth, provider);
+    currentUser = cred.user;
+    const googleEmail = (currentUser.email || "").trim().toLowerCase();
+
+    const draft = loadSavedDraft() || {};
+    const prevOwnerEmail = String(draft.ownerEmail || "").trim().toLowerCase();
+    const hadSeparatePublicEmail =
+      draft.useDifferentDisplayEmail || (draft.email && draft.email.toLowerCase() !== prevOwnerEmail);
+
+    draft.ownerEmail = googleEmail;
+    if (!hadSeparatePublicEmail && prevOwnerEmail && prevOwnerEmail !== googleEmail) {
+      // Preserve whatever email they originally typed on /Create as their public card display email
+      draft.email = prevOwnerEmail;
+      draft.useDifferentDisplayEmail = true;
+    } else if (!draft.email) {
+      draft.email = googleEmail;
+    }
+    saveDraft(draft);
+    hydrateCreateFormFromDraft();
+    updateAuthHeaderUI();
+    await publishPayloadToFirestore(draft);
+  } catch (err) {
+    setPublishStatusBanner(formatFirebaseAuthError(err), "error");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("readyMagicPublishBtn").addEventListener("click", async () => {
+  const btn = document.getElementById("readyMagicPublishBtn");
+  const draft = loadSavedDraft();
+  const email = String(draft?.ownerEmail || "").trim().toLowerCase();
+  if (!email) {
+    setPublishStatusBanner("Enter an account email on /Create first.", "error");
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const client = await ensureFirebase();
+    if (!client) throw new Error("Firebase is not configured.");
+    await client.sendSignInLinkToEmail(client.auth, email, {
+      url: `${window.location.origin}/Style?publish=1`,
+      handleCodeInApp: true,
+    });
+    try {
+      window.localStorage.setItem(MAGIC_EMAIL_KEY, email);
+    } catch {
+      // ignore
+    }
+    setPublishStatusBanner(
+      `One-tap publish link sent to ${email}! Tap the link in your email and dbcard.page/${draft.displaySlug} will go live automatically.`,
+      "success",
+    );
+  } catch (err) {
+    setPublishStatusBanner(formatFirebaseAuthError(err), "error");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("publishCloudNowBtn").addEventListener("click", async () => {
+  const draft = loadSavedDraft();
+  if (draft) {
+    await publishPayloadToFirestore(draft);
+  }
+});
 
 function syncRouteOnLoadOrPop(pushCanonical = false) {
   const trimmedPath = decodeURIComponent(window.location.pathname).replace(/^\/+|\/+$/g, "");
-  const pathLower = trimmedPath.toLowerCase();
+  const segments = trimmedPath ? trimmedPath.split("/") : [];
+  const pathLower = (segments[0] || "").toLowerCase();
+  const secondLower = (segments[1] || "").toLowerCase();
   hydrateCreateFormFromDraft();
 
   if (pathLower === "style") {
     if (window.location.pathname !== "/Style") {
-      window.history.replaceState({ step: "style" }, "Style — dbcard.page", "/Style");
+      window.history.replaceState({ step: "style" }, "Style — dbcard.page", `/Style${window.location.search || ""}`);
     }
     openStyleStep({ pushRoute: false });
     return;
@@ -3501,15 +4166,15 @@ function syncRouteOnLoadOrPop(pushCanonical = false) {
 
   if (pathLower === "" || pathLower === "create") {
     if (window.location.pathname !== "/Create") {
-      window.history.replaceState({ step: "create" }, "Create — dbcard.page", "/Create");
+      window.history.replaceState({ step: "create" }, "Create — dbcard.page", `/Create${window.location.search || ""}`);
     }
     openCreateStep({ pushRoute: pushCanonical });
     return;
   }
 
-  const firstSeg = trimmedPath.split("/")[0];
+  const firstSeg = segments[0];
   if (firstSeg && !RESERVED_SLUGS.has(firstSeg.toLowerCase())) {
-    openPublicCardStep(firstSeg, { pushRoute: false });
+    openPublicCardStep(firstSeg, { pushRoute: false, wantsEdit: secondLower === "edit" });
     return;
   }
 
@@ -3518,16 +4183,46 @@ function syncRouteOnLoadOrPop(pushCanonical = false) {
 
 window.addEventListener("popstate", () => syncRouteOnLoadOrPop(false));
 syncRouteOnLoadOrPop(false);
+ensureFirebase().then(() => {
+  const lookup = normalizeLookupSlug(currentDisplaySlug());
+  if (lookup && alnumCount(lookup) >= 3 && !RESERVED_SLUGS.has(lookup)) {
+    checkSlugAvailabilityLive(lookup);
+  }
+});
 
-document.getElementById("signInForm").addEventListener("submit", (e) => {
+document.getElementById("signInForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const email = document.getElementById("signInEmail").value.trim().toLowerCase();
   const notice = document.getElementById("signInNotice");
+  const submitBtn = document.getElementById("sendMagicLinkBtn");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    notice.className = "notice notice--error";
     notice.textContent = "Please enter a valid email address.";
     notice.hidden = false;
     return;
   }
-  notice.textContent = `Once Firebase Auth is connected, a 1-tap login link will be sent to ${email}.`;
-  notice.hidden = false;
+  submitBtn.disabled = true;
+  try {
+    const client = await ensureFirebase();
+    if (!client) throw new Error("Firebase is not configured.");
+    const returnPath = pendingEditSlug ? `/${pendingEditSlug}/edit` : "/Create";
+    await client.sendSignInLinkToEmail(client.auth, email, {
+      url: `${window.location.origin}${returnPath}?auth=magic`,
+      handleCodeInApp: true,
+    });
+    try {
+      window.localStorage.setItem(MAGIC_EMAIL_KEY, email);
+    } catch {
+      // ignore
+    }
+    notice.className = "notice notice--success";
+    notice.textContent = `Magic sign-in link sent to ${email}! Check your inbox and tap the link to sign in.`;
+    notice.hidden = false;
+  } catch (err) {
+    notice.className = "notice notice--error";
+    notice.textContent = formatFirebaseAuthError(err);
+    notice.hidden = false;
+  } finally {
+    submitBtn.disabled = false;
+  }
 });

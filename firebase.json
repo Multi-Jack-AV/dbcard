@@ -7,7 +7,11 @@
   },
   "auth": {
     "providers": {
-      "emailPassword": true
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "dBCard",
+        "supportEmail": "sal.paradise12583@gmail.com"
+      }
     }
   }
 }
