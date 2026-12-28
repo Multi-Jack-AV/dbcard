@@ -1,8 +1,11 @@
 {
   "name": "dbcard-page",
-  "version": "1.1.0",
+  "version": "2.13.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev-server.mjs"
+  },
   "dependencies": {
     "@google/genai": "^3.5.0"
   }

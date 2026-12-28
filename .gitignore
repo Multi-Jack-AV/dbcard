@@ -4,3 +4,4 @@ node_modules/
 .netlify/
 .firebase/
 *.log
+versions/v*/
