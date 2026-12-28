@@ -11,22 +11,39 @@ service cloud.firestore {
     //
     // Collection: cards
     // Document ID: {slug} (lowercase URL slug matching ^[a-z0-9][a-z0-9_-]{1,62}[a-z0-9]$)
-    // Fields:
+    //
+    // Required Fields:
     //   - slug: string (required, immutable, must equal document ID {slug})
     //   - ownerEmail: string (required, lowercase email <= 254 chars, immutable for owners)
-    //   - industry: string (required, enum: 'realtors' | 'auto' | 'builders', immutable for owners)
+    //   - industry: string (required, enum: 'realtors' | 'auto' | 'builders' | 'general';
+    //                       editable for personal accounts, immutable for 'company' seats)
     //   - theme: string (required, 1-40 chars)
     //   - layout: string (required, enum: 'hero' | 'corner' | 'type')
     //   - name: string (required, 1-100 chars)
+    //
+    // Optional Fields:
+    //   - accountType: string (optional, enum: 'personal' | 'company', immutable for owners)
+    //   - domain: string (optional, 3-120 chars matching ^[a-z0-9.-]+$, immutable for owners)
+    //   - stageOrder: string (optional, enum: 'thumb' | 'classic')
+    //   - buttonStyle: string (optional, enum: 'clean' | 'glass' | 'architectural' | 'metallic' | 'tactile')
+    //   - fxKey: string (optional, enum: 'none' | 'foil' | 'polychrome' | 'spotlight')
+    //   - customTokens: null | map (optional, allowed keys only: 'pageBg', 'cardFront', 'cardBack',
+    //                               'accent', 'fontPair'; hex fields match ^#[0-9a-fA-F]{6}$;
+    //                               'fontPair' enum: 'modern' | 'editorial' | 'swiss' | 'technical')
     //   - role: string (optional, 0-120 chars)
     //   - brokerage: string (optional, 0-120 chars)
     //   - phone: string (optional, 0-40 chars)
     //   - email: string (optional, 0-120 chars)
     //   - location: string (optional, 0-120 chars)
+    //   - smsGreeting: string (optional, 0-140 chars)
     //   - ctaLabel: string (optional, 0-80 chars)
     //   - website: string (optional, 0-300 chars, blocks javascript:/data:/vbscript: schemes)
+    //   - links: list (optional, size <= 8; each element 0..7 is a map with keys ['id', 'label', 'url'],
+    //                  id 1-40 chars, label 1-40 chars, url 1-300 chars blocking dangerous URI schemes)
     //   - legal: string (optional, 0-200 chars)
     //   - photoDataUrl: string (optional, 0-350000 chars, empty or base64 webp/jpeg/jpg/png data URL)
+    //   - unlockedCatalogIds: list (optional, size <= 50, Admin-managed & immutable for owners)
+    //   - tier: string (optional, enum: 'starter' | 'custom_ai' | 'power' | 'team', immutable for owners)
     //   - updatedAt: timestamp | string (optional, string <= 64 chars)
     //   - createdAt: timestamp | string (optional, string <= 64 chars, immutable for owners)
     //
@@ -35,8 +52,9 @@ service cloud.firestore {
     //   - Collection `list` is restricted strictly to the verified Admin to prevent scraping.
     //   - `create` and `delete` are restricted strictly to the verified Admin.
     //   - `update` is allowed for the verified Admin (all allowed fields except immutable `slug`)
-    //     or the verified Card Owner (editable profile fields only; cannot alter `slug`,
-    //     `ownerEmail`, `industry`, or `createdAt`).
+    //     or the verified Card Owner (editable profile & catalog loadout fields only; cannot alter,
+    //     add, or remove `slug`, `ownerEmail`, `accountType`, `domain`, `unlockedCatalogIds`, `tier`,
+    //     or `createdAt`, and cannot change `industry` when `accountType == 'company'`).
     //
     // ===============================================================
 
@@ -69,6 +87,12 @@ service cloud.firestore {
              request.auth.token.email.lower() == resource.data.ownerEmail.lower();
     }
 
+    // Check if the existing card document is an employer-controlled company seat
+    function isCompanySeat() {
+      return 'accountType' in resource.data &&
+             resource.data.accountType == 'company';
+    }
+
     // Validate required fields exist
     function hasRequiredFields(data, fields) {
       return data.keys().hasAll(fields);
@@ -99,6 +123,13 @@ service cloud.firestore {
               data[field].size() <= maxLen);
     }
 
+    // Validate optional string enum (if present, must be string in allowedValues)
+    function isValidOptionalEnum(data, field, allowedValues) {
+      return !(field in data) ||
+             (data[field] is string &&
+              data[field] in allowedValues);
+    }
+
     // Validate lowercase URL slug format (3-64 chars)
     function isValidSlug(slug) {
       return slug is string &&
@@ -112,12 +143,85 @@ service cloud.firestore {
              email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
     }
 
+    // Validate optional custom hosted domain alias (3-120 lowercase hostname chars)
+    function isValidOptionalDomain(data) {
+      return !('domain' in data) ||
+             (data.domain is string &&
+              data.domain.size() >= 3 &&
+              data.domain.size() <= 120 &&
+              data.domain.matches('^[a-z0-9.-]+$'));
+    }
+
+    // Validate URL string length and block dangerous executable/data URI schemes (including multiline)
+    function isSafeUrl(url, minLen, maxLen) {
+      return url is string &&
+             url.size() >= minLen &&
+             url.size() <= maxLen &&
+             !url.lower().matches('^\\s*(javascript|data|vbscript):(.|\\r|\\n)*');
+    }
+
     // Validate optional website string (0-300 chars, disallows dangerous URI schemes)
     function isValidOptionalWebsite(data) {
       return !('website' in data) ||
-             (data.website is string &&
-              data.website.size() <= 300 &&
-              !data.website.lower().matches('^\\s*(javascript|data|vbscript):.*'));
+             isSafeUrl(data.website, 0, 300);
+    }
+
+    // Validate a single Linktree button object { id, label, url }
+    function isValidLinkItem(item) {
+      return item is map &&
+             item.keys().hasOnly(['id', 'label', 'url']) &&
+             item.keys().hasAll(['id', 'label', 'url']) &&
+             item.id is string && item.id.size() >= 1 && item.id.size() <= 40 &&
+             item.label is string && item.label.size() >= 1 && item.label.size() <= 40 &&
+             isSafeUrl(item.url, 1, 300);
+    }
+
+    // Validate link item at index `idx` if present in `links`
+    function isValidLinkAt(links, idx) {
+      return links.size() <= idx || isValidLinkItem(links[idx]);
+    }
+
+    // Validate optional `links` list (max 8 items, deep-inspecting all present elements 0..7)
+    function isValidOptionalLinks(data) {
+      return !('links' in data) ||
+             (data.links is list &&
+              data.links.size() <= 8 &&
+              isValidLinkAt(data.links, 0) &&
+              isValidLinkAt(data.links, 1) &&
+              isValidLinkAt(data.links, 2) &&
+              isValidLinkAt(data.links, 3) &&
+              isValidLinkAt(data.links, 4) &&
+              isValidLinkAt(data.links, 5) &&
+              isValidLinkAt(data.links, 6) &&
+              isValidLinkAt(data.links, 7));
+    }
+
+    // Validate 6-digit #RRGGBB hex color token
+    function isValidHexColor(val) {
+      return val is string &&
+             val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    // Validate optional hex token key inside `customTokens`
+    function isValidOptionalHexField(mapData, field) {
+      return !(field in mapData) || isValidHexColor(mapData[field]);
+    }
+
+    // Validate optional `customTokens` (either null or strictly typed token map)
+    function isValidOptionalCustomTokens(data) {
+      return !('customTokens' in data) ||
+             data.customTokens == null ||
+             (data.customTokens is map &&
+              data.customTokens.keys().hasOnly([
+                'pageBg', 'cardFront', 'cardBack', 'accent', 'fontPair'
+              ]) &&
+              isValidOptionalHexField(data.customTokens, 'pageBg') &&
+              isValidOptionalHexField(data.customTokens, 'cardFront') &&
+              isValidOptionalHexField(data.customTokens, 'cardBack') &&
+              isValidOptionalHexField(data.customTokens, 'accent') &&
+              (!('fontPair' in data.customTokens) ||
+               (data.customTokens.fontPair is string &&
+                data.customTokens.fontPair in ['modern', 'editorial', 'swiss', 'technical'])));
     }
 
     // Validate optional compressed base64 image data URL (0-350000 chars)
@@ -127,6 +231,14 @@ service cloud.firestore {
               data.photoDataUrl.size() <= 350000 &&
               (data.photoDataUrl.size() == 0 ||
                data.photoDataUrl.matches('^data:image/(webp|jpeg|jpg|png);base64,.*')));
+    }
+
+    // Validate optional Admin-managed `unlockedCatalogIds` list (size <= 50; immutable for owners,
+    // keeping CEL evaluation well below Firestore's 1,000-expression per-request limit)
+    function isValidOptionalUnlockedCatalogIds(data) {
+      return !('unlockedCatalogIds' in data) ||
+             (data.unlockedCatalogIds is list &&
+              data.unlockedCatalogIds.size() <= 50);
     }
 
     // Validate optional timestamp or bounded ISO date string
@@ -142,10 +254,12 @@ service cloud.firestore {
 
     function isValidCard(data, slug) {
       return hasOnlyAllowedFields(data, [
-               'slug', 'ownerEmail', 'industry', 'theme', 'layout',
-               'name', 'role', 'brokerage', 'phone', 'email',
-               'location', 'ctaLabel', 'website', 'legal',
-               'photoDataUrl', 'updatedAt', 'createdAt'
+               'slug', 'ownerEmail', 'industry', 'theme', 'layout', 'name',
+               'accountType', 'domain', 'stageOrder', 'buttonStyle', 'fxKey',
+               'customTokens', 'role', 'brokerage', 'phone', 'email',
+               'location', 'smsGreeting', 'ctaLabel', 'website', 'links',
+               'legal', 'photoDataUrl', 'unlockedCatalogIds', 'tier',
+               'updatedAt', 'createdAt'
              ]) &&
              hasRequiredFields(data, [
                'slug', 'ownerEmail', 'industry', 'theme', 'layout', 'name'
@@ -153,33 +267,48 @@ service cloud.firestore {
              isValidSlug(slug) &&
              data.slug is string && data.slug == slug &&
              isValidEmail(data.ownerEmail) && data.ownerEmail == data.ownerEmail.lower() &&
-             data.industry in ['realtors', 'auto', 'builders'] &&
+             data.industry is string && data.industry in ['realtors', 'auto', 'builders', 'general'] &&
              isValidString(data, 'theme', 1, 40) &&
-             data.layout in ['hero', 'corner', 'type'] &&
+             data.layout is string && data.layout in ['hero', 'corner', 'type'] &&
              isValidString(data, 'name', 1, 100) &&
+             isValidOptionalEnum(data, 'accountType', ['personal', 'company']) &&
+             isValidOptionalDomain(data) &&
+             isValidOptionalEnum(data, 'stageOrder', ['thumb', 'classic']) &&
+             isValidOptionalEnum(data, 'buttonStyle', ['clean', 'glass', 'architectural', 'metallic', 'tactile']) &&
+             isValidOptionalEnum(data, 'fxKey', ['none', 'foil', 'polychrome', 'spotlight']) &&
+             isValidOptionalCustomTokens(data) &&
              isValidOptionalString(data, 'role', 0, 120) &&
              isValidOptionalString(data, 'brokerage', 0, 120) &&
              isValidOptionalString(data, 'phone', 0, 40) &&
              isValidOptionalString(data, 'email', 0, 120) &&
              isValidOptionalString(data, 'location', 0, 120) &&
+             isValidOptionalString(data, 'smsGreeting', 0, 140) &&
              isValidOptionalString(data, 'ctaLabel', 0, 80) &&
              isValidOptionalWebsite(data) &&
+             isValidOptionalLinks(data) &&
              isValidOptionalString(data, 'legal', 0, 200) &&
              isValidOptionalPhotoDataUrl(data) &&
+             isValidOptionalUnlockedCatalogIds(data) &&
+             isValidOptionalEnum(data, 'tier', ['starter', 'custom_ai', 'power', 'team']) &&
              isValidOptionalTimestamp(data, 'updatedAt') &&
              isValidOptionalTimestamp(data, 'createdAt');
     }
 
-    // Verify Card Owner only modifies editable profile fields
+    // Verify Card Owner only modifies editable profile & catalog loadout fields,
+    // never alters billing/ownership/domain/immutable metadata, and cannot switch
+    // `industry` on employer-controlled company seat accounts.
     function isOwnerEditableUpdate() {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-               'name', 'role', 'brokerage', 'phone', 'email',
-               'location', 'ctaLabel', 'website', 'legal',
-               'photoDataUrl', 'theme', 'layout', 'updatedAt'
+               'name', 'role', 'brokerage', 'industry', 'phone', 'email',
+               'location', 'smsGreeting', 'ctaLabel', 'website', 'links',
+               'legal', 'photoDataUrl', 'theme', 'layout', 'stageOrder',
+               'buttonStyle', 'fxKey', 'customTokens', 'updatedAt'
              ]) &&
              areImmutableFieldsUnchanged([
-               'slug', 'ownerEmail', 'industry', 'createdAt'
-             ]);
+               'slug', 'ownerEmail', 'accountType', 'domain',
+               'unlockedCatalogIds', 'tier', 'createdAt'
+             ]) &&
+             (!isCompanySeat() || areImmutableFieldsUnchanged(['industry']));
     }
 
     // ===============================================================
@@ -198,7 +327,7 @@ service cloud.firestore {
                        isValidCard(request.resource.data, slug);
 
       // Verified Admin can update any allowed field (slug remains immutable);
-      // Verified Card Owner can only update their own editable profile fields
+      // Verified Card Owner can only update their own editable profile & loadout fields
       allow update: if isValidCard(request.resource.data, slug) &&
                        areImmutableFieldsUnchanged(['slug']) &&
                        (isAdmin() || (isCardOwner() && isOwnerEditableUpdate()));

@@ -4,8 +4,8 @@ Zero-monthly-fee digital business card platform built for **Netlify (Static Fron
 
 ## Routes
 - **`/` or `/demo`** — 15-theme, 3-sector street showcase (**Realtors**, **Auto / Motor Mile**, **Builders & Trades**) with 3 layouts (**Portrait**, **Corner**, **Pure Type**).
-- **`/<slug>`** — Clean public client card (case-insensitive, zero visible edit buttons, live `.vcf` vCard download, automatic Texas TREC footer for realtors).
-- **`/<slug>/edit`** — Magic-Link Owner Edit login for that card's owner.
+- **`/<FirstnameLastname>`** — Clean public client card (case-insensitive lookup with PascalCase URL preservation, zero visible edit buttons, live `.vcf` vCard download, automatic Texas TREC footer for realtors).
+- **`/<FirstnameLastname>/edit`** — Magic-Link Owner Edit login for that card's owner.
 - **Secret Owner Gesture** — 2-second long-press or triple-tap on the bottom card footer opens Magic-Link Owner Login invisibly.
 - **`/admin`** — Private Admin Dashboard locked strictly to `jackson@multi-jack.tech` (via Firebase Magic Link + `firestore.rules`).
 
@@ -30,6 +30,6 @@ Zero-monthly-fee digital business card platform built for **Netlify (Static Fron
 
 ### 3. Create Your First Live Card
 1. Visit `https://dbcard.page/admin`, enter `jackson@multi-jack.tech`, and tap the magic link in your email.
-2. Create `jackson-holloway`, then test:
-   - Public card: `https://dbcard.page/Jackson-Holloway`
-   - Owner Edit: `https://dbcard.page/Jackson-Holloway/edit` (or 2-second long-press on the bottom footer!)
+2. Create `JacksonHolloway`, then test:
+   - Public card: `https://dbcard.page/JacksonHolloway`
+   - Owner Edit: `https://dbcard.page/JacksonHolloway/edit` (or 2-second long-press on the bottom footer!)

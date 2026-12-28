@@ -1,0 +1,9 @@
+{
+  "name": "dbcard-page",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@google/genai": "^3.5.0"
+  }
+}
